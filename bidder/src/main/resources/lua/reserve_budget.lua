@@ -10,8 +10,8 @@
 local total = tonumber(redis.call("GET", KEYS[1]) or "0")
 local reserveAmount = tonumber(ARGV[1])
 
--- 남은 예산(total)이 예약할 예산보다 적으면 예약실패
-if total < reserveAmount then
+-- 예약액이 0 이하이거나 잔액이 부족하면 예약 거절
+if reserveAmount <= 0 or total < reserveAmount then
     return 0
 end
 

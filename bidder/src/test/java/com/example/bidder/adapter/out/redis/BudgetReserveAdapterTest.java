@@ -6,9 +6,12 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -32,7 +35,53 @@ class BudgetReserveAdapterTest {
 
   @BeforeEach
   void setUp() {
+    LettuceConnectionFactory factory = (LettuceConnectionFactory) redisTemplate.getConnectionFactory();
+    assertThat(factory.getHostName()).isEqualTo(redis.getHost());
+    assertThat(factory.getPort()).isEqualTo(redis.getMappedPort(6379));
     redisTemplate.getConnectionFactory().getReactiveConnection().serverCommands().flushAll().block();
+  }
+
+  @ParameterizedTest
+  @CsvSource({"0, 0", "10, 0", "10, -1"})
+  @DisplayName("예약액이 0 이하이면 잔액과 예약 합계를 유지하고 예약과 백업을 생성하지 않는다")
+  void reserveBudget_nonPositiveAmount_leavesStateUnchanged(String balance, long amount) {
+    String campaignId = "c1";
+    String auctionId = "auction_1";
+    String totalKey = RedisKeys.campaignTotalBudgetKey(campaignId);
+    String reservedKey = RedisKeys.campaignReservedBudgetKey(campaignId);
+    redisTemplate.opsForValue().set(totalKey, balance).block();
+    redisTemplate.opsForValue().set(reservedKey, "7").block();
+
+    StepVerifier.create(budgetReserveAdapter.reserveBudget(campaignId, auctionId, amount))
+        .expectNext(false)
+        .verifyComplete();
+
+    assertThat(redisTemplate.opsForValue().get(totalKey).block()).isEqualTo(balance);
+    assertThat(redisTemplate.opsForValue().get(reservedKey).block()).isEqualTo("7");
+    assertThat(redisTemplate.hasKey(RedisKeys.reservationKey(auctionId)).block()).isFalse();
+    assertThat(redisTemplate.hasKey(RedisKeys.reservationBackupKey(auctionId)).block()).isFalse();
+  }
+
+  @Test
+  @DisplayName("잔액이 1 micro이면 1 micro 예약에 성공한다")
+  void reserveBudget_oneMicro_reservesLastMicro() {
+    String campaignId = "c1";
+    String auctionId = "auction_1";
+    String totalKey = RedisKeys.campaignTotalBudgetKey(campaignId);
+    String reservedKey = RedisKeys.campaignReservedBudgetKey(campaignId);
+    redisTemplate.opsForValue().set(totalKey, "1").block();
+    redisTemplate.opsForValue().set(reservedKey, "7").block();
+
+    StepVerifier.create(budgetReserveAdapter.reserveBudget(campaignId, auctionId, 1L))
+        .expectNext(true)
+        .verifyComplete();
+
+    assertThat(redisTemplate.opsForValue().get(totalKey).block()).isEqualTo("0");
+    assertThat(redisTemplate.opsForValue().get(reservedKey).block()).isEqualTo("8");
+    assertThat(redisTemplate.opsForHash().get(RedisKeys.reservationKey(auctionId), "amount").block())
+        .isEqualTo("1");
+    assertThat(redisTemplate.opsForHash().get(RedisKeys.reservationBackupKey(auctionId), "amount").block())
+        .isEqualTo("1");
   }
 
   @Test
