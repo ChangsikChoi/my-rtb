@@ -1,16 +1,16 @@
 # 성능 개선 작업 인계 노트
 
-성능 측정 도구를 만들고 개선 전 기준선을 확정한 뒤, 개선 작업을 이어가기 위해 남기는 노트다(2026-10-18 갱신). 성능 검증 결과의 공개용 요약은 저장소 루트의 [`performance-verification.md`](../performance-verification.md)에 있다. 다음 세션은 이 문서와 [`results/BASELINE-pc2.md`](results/BASELINE-pc2.md)(개선 작업의 비교 기준)를 먼저 읽고 시작한다.
+> 2026년 10월에 측정한 기록입니다. 당시에는 0 이하 예약액을 거절하는 검증과 캠페인 상세 캐시가 없었습니다. 이후 캠페인 100개 조건에서 별도로 측정한 결과는 [정상 부하 비교](results/CAMPAIGN-CACHE-100.md) · [포화 부하 비교](results/CAMPAIGN-CACHE.md)에서 확인할 수 있습니다.
 
-## 1. 현재 상태
+## 1. 기준선 측정 당시 상태
 
 ### 지금까지 한 일
 
 모든 측정은 Apple M4 MacBook Air에서 했다.
 
-- **예산 정합성**: 동시 입찰에서 Redis Lua 예약·확정·환불이 예산을 정확히 지키는지 검증했다. 3개 조건 × 3회 모두 통과(초과 예약 0건, 잔액 일치, 남은 예약 키 0개). 일반 모드에서 측정했다(`oversell-pc2-*`).
-- **처리 용량과 병목**: 캠페인 10/100/1,000개에서 p99 ≤ 100ms 처리 용량을 3회씩 측정했다. 기준값은 각각 750 / 200 / 18 req/s(저전력 모드). 병목은 요청마다 전체 캠페인을 조회·매핑하는 작업이 단일 Lettuce I/O 스레드에서 실행되는 것(요청당 Lettuce CPU 0.75 / 4.5 / 47 ms). 캠페인 10개에서는 bidder 전체 CPU가 먼저 한계에 닿는다.
-- **만료 환불 경로 문제**: 같은 요청률을 계속 유지하면 환불이 붙는 순간 bidder CPU가 크게 늘고(환불마다 새 스레드), 미환불 예약이 멈추지 않고 늘어난다. 60초 단계 측정에는 거의 드러나지 않아 지속 측정(`run_sustained.sh`)으로 확인했다.
+- **예산 정합성**: 단일 bidder·Redis·캠페인에 20초 부하를 넣어 3개 조건 × 3회 검증했다. 회차별 용량 초과가 관측되지 않았고 잔액·예약 키 판정이 9/9회 통과했다. 최고 목표 2,000 req/s의 실제 완료율은 약 1,025~1,606 req/s였다. 일반 모드에서 측정했다(`oversell-pc2-*`).
+- **처리 용량과 병목**: 저전력 모드에서 60초 단계 3회를 반복했다. p99 ≤ 100ms, 드롭 < 1%, 입찰 오류 0으로 통과한 최대 요청률은 캠페인 10/100/1,000개에서 각각 750 / 200 / 18 req/s였다. 큰 캠페인 조건에서는 전수 조회와 Lettuce 응답 처리의 CPU 집중이 주요 병목으로 보인다.
+- **만료 환불 경로 문제**: 10개 캠페인·700 req/s의 10분 시험에서 지연 기준을 통과했지만 미환불 예약 추정치가 39,478 → 98,857개로 늘었다. 환불 처리 비용과 발열의 영향은 분리 측정하지 않았다.
 - **과부하·장애 내성**: 미구현. 처리 용량 측정에서 한계를 넘으면 대기열이 쌓여 p50이 수 초로 늘어나는 것을 관찰했다.
 - 자세한 결과·해석·측정 조건·비교 규칙은 [`results/BASELINE-pc2.md`](results/BASELINE-pc2.md)(해석 원문 `BASELINE-pc2.notes.md`), 조건·회차별 결과표는 [`results/RESULTS.md`](results/RESULTS.md)에 있다.
 
@@ -35,7 +35,7 @@
 ### 브랜치와 로컬 상태
 
 - 측정 도구, 기준선 문서, 이 노트, 결과의 요약 파일은 `main`에 있다. 원본 출력(k6 원본, docker stats, 호스트 기록)과 기준선으로 쓰지 않은 측정(`archive-pc2-attempt*/`)은 원본 zip([GitHub Release `perf-results-2026-10`](https://github.com/ChangsikChoi/my-rtb/releases/tag/perf-results-2026-10)의 `my-rtb-perf-raw-results.zip`)에 있다. 개선 작업 브랜치는 `main`에서 딴다.
-- 측정 작업은 앱 코드를 바꾸지 않았다. 기준선은 `main`의 앱 코드(`e86468a`)와 같은 소스로 빌드한 이미지로 측정했다.
+- 측정 작업은 앱 코드를 바꾸지 않았다. 측정 환경에 기록된 앱 트리와 실행 이미지 ID는 [기준선 문서](results/BASELINE-pc2.md)에 있다.
 - 원본 `bidder.log`는 용량 때문에 git에서 제외했다. 회차별 `bidder-log-summary.txt`만 커밋돼 있다. 만료 환불 분석에 쓴 일반 모드 20분 측정은 원본 로그에서 분 단위 집계표(`archive-pc2-attempt2/thermal-pc2-c10-r1000/refund-listener-per-minute.tsv`)를 만들어 남겼다.
 
 ## 2. 측정 환경 준비
@@ -49,7 +49,7 @@
 
 ### 측정 장비 조건 (팬 없는 노트북)
 
-- **처리 용량·지속 부하는 저전력 모드에서 측정한다.** 일반 모드에서는 측정 도중 발열 상태가 1로 오르고 1~2분 뒤부터 같은 일에 CPU를 20~25% 더 써서 회차마다 결과가 흔들렸다. 저전력 모드에서는 측정 내내 발열 상태 0, 회차 간 편차 ±1~2.5%였다(절대값은 일반 모드의 약 절반).
+- **처리 용량·지속 부하는 저전력 모드에서 측정한다.** 일반 모드에서는 측정 도중 발열 상태가 1로 오르고 1~2분 뒤부터 같은 일에 CPU를 20~25% 더 써서 회차마다 결과가 흔들렸다. 저전력 모드에서는 측정 내내 발열 상태 0, 회차 간 편차 ±1~2.5%였다. 단일 스레드 프로브 실행 시간은 일반 모드의 약 1.92배였다.
 - 세션을 처음 시작할 때 유휴 상태 기준값을 잰다: `perf/scripts/host_gate.sh init`. 기준값에는 저전력 모드 여부도 저장되며, 측정 시작 시 모드가 다르면 `host_gate.sh`가 측정을 시작하지 않는다.
 - 전원 어댑터를 연결하고, 브라우저 등 다른 앱은 닫는다. 측정 중에는 `host_monitor.sh`로 호스트 상태를 기록한다.
 - 측정 명령과 절차는 `BASELINE-pc2.md`의 "개선 결과와 비교할 때의 규칙"을 따른다.
@@ -59,7 +59,7 @@
 ### 반드시 지킬 것
 
 - **레포 루트에서 실행한다.** 다른 디렉토리에서는 스크립트를 찾지 못한다.
-- **측정을 동시에 두 개 돌리지 않는다.** 각 회차가 시작할 때 스택을 `down -v`로 초기화하므로 실행 중인 측정이 망가진다. 실행 중인지는 `ps -eo command | grep -E 'run_latency|run_sustained|run_oversell'`로 확인한다.
+- **삭제해도 되는 별도 Compose 프로젝트를 사용한다.** 각 회차가 시작할 때 `down -v --remove-orphans`로 프로젝트의 PostgreSQL·Kafka 볼륨을 삭제한다. 다른 측정이나 데모와 같은 프로젝트를 공유하지 않는다.
 - **실행 중인 스크립트 파일을 수정하지 않는다.** bash는 스크립트를 실행하면서 읽어 들이므로 중간에 고치면 오동작한다.
 - **측정 중에는 호스트에서 무거운 작업을 하지 않는다.** k6가 같은 호스트에서 돌기 때문에 결과에 섞인다.
 
@@ -67,9 +67,9 @@
 
 | 증상 | 원인 | 해결 |
 |---|---|---|
-| `Bind for 0.0.0.0:5432 failed: port is already allocated` | 다른 Docker 스택이 같은 포트 사용 | 그 스택을 내린 뒤 `docker compose down -v`로 정리하고 다시 기동 |
-| 앱이 `UnknownHostException: postgres`로 종료 | 포트 충돌로 실패한 기동이 네트워크 등록이 덜 된 컨테이너를 남김 | `docker compose down -v` 후 다시 기동 |
-| seed가 "활성 캠페인 N개 남음"으로 중단 | 이전 상태가 남아 있음 | 스크립트가 회차마다 초기화하므로 수동 실행 때만 발생. `down -v` |
+| `Bind for 0.0.0.0:5432 failed: port is already allocated` | 다른 Docker 스택이 같은 포트 사용 | 충돌 포트를 확인하고 보존할 데이터가 있는 스택과 측정 프로젝트를 분리한 뒤 재시도 |
+| 앱이 `UnknownHostException: postgres`로 종료 | 포트 충돌로 실패한 기동이 네트워크 등록이 덜 된 컨테이너를 남김 | 프로젝트와 포트를 확인한 뒤 볼륨을 보존하는 `docker compose down`으로 정리하고 다시 기동 |
+| seed가 "활성 캠페인 N개 남음"으로 중단 | 이전 상태가 남아 있음 | 수동 시드 전에 보존할 데이터가 없는 별도 테스트 프로젝트인지 확인 |
 | 워밍업 단계에서 이미 포화, 이후 모든 단계 포화 | 워밍업 요청률은 RATES의 첫 값(최대 250)으로 정해지는데, RATES를 한계 근처로 잡아 콜드 JVM이 워밍업에서 무너짐 | `WARMUP_RATE`를 낮게 고정(c10 150, c100 50, c1000 5)하고 `WARMUP_SEC=120` (`run_latency_cooled.sh` 기본값) |
 | 회차가 거듭될수록, 또는 측정 도중 느려짐 | 팬 없는 노트북의 열 스로틀링 | 저전력 모드, 회차 사이 휴지, 시작 전 확인(`host_gate.sh`) |
 | k6 요약 파일 저장 실패 | k6는 결과 디렉토리를 만들지 못함 | 실행 스크립트가 미리 만든다. k6를 직접 돌릴 때는 `mkdir -p` 먼저 |
@@ -90,19 +90,18 @@
 
 | 순서 | 개선 | 근거 (측정) | 기대 효과 | 검증 | 코드 위치 |
 |---:|---|---|---|---|---|
-| 1 | **캠페인 로컬 캐시** | 요청마다 `SMEMBERS` + `HGETALL` N회, 단일 Lettuce 스레드 포화 | 요청당 `HGETALL` N → 0, 처리 용량이 N에 거의 무관해짐 (메모리 내 필터링 O(N)은 남음) | 처리 용량 전 조건 + 정합성 회귀 | `bidder/.../adapter/out/redis/CampaignAdapter.java` |
+| 1 | **캠페인 상세 캐시 적용 완료** | 요청마다 Hash N개 조회 | 동일 ID 상세 조회 공유 | [정상 부하 비교](results/CAMPAIGN-CACHE-100.md) · [포화 부하 비교](results/CAMPAIGN-CACHE.md) | [CampaignAdapter](../bidder/src/main/java/com/example/bidder/adapter/out/redis/CampaignAdapter.java) |
 | 2 | **요청 타임아웃·부하 차단** | 한계 초과 시 대기열 누적, p50 수 초, 처리량 저하 | 한계를 넘어도 p99 상한 유지, 초과분은 빠르게 204 | **과부하 시나리오 필요** (5장) | `BidController`, `BidService`, Lettuce 요청 대기열 설정 |
 | 3 | 매핑을 I/O 스레드에서 분리 (`publishOn`) | 2 vCPU 중 1코어만 사용 | 최다 스레드 사용량 감소, bidder CPU를 200%까지 사용 | 처리 용량 (최다 스레드 코어, 처리 용량) | `CampaignAdapter.loadCampaign` |
-| 4 | 만료 리스너 스레드 풀 지정 | 메시지마다 새 스레드 생성. 일반 모드 20분 지속 측정에서 스레드 약 96만 개, 환불이 붙으면 bidder CPU가 크게 증가 | 환불 처리 비용 감소, 스레드 생성 중단 | **지속 부하 고정 요청률 비교** (단계 측정에는 거의 안 보임) + **정합성 회귀 필수** (환불 경로) | `bidder/.../config/RedisKeyExpirationConfig.java` (`container.setTaskExecutor`) |
-| 5 | 환불 구조 재설계 (후보) | 지속 측정에서 미환불 예약이 멈추지 않고 증가(만료 감지 지연). 만료 알림은 pub/sub이라 인스턴스 수만큼 중복 처리, 재시작 중 유실, 1시간 뒤 추적 키 만료 알림까지 수신 | 예: 예약을 만료 시각 순 ZSET에 넣고 주기 작업이 묶음 환불. 알림 유실·중복 없음, 예산 묶임 시간 단축 | 지속 부하(미환불 예약 추이) + 정합성 회귀 + 장애 주입(5장) | `RedisExpiredKeyHandler`, `RedisKeyExpirationConfig`, `refund_budget.lua` |
+| 4 | 만료 리스너 스레드 풀 지정 | 일반 모드 20분 시험의 리스너 스레드 번호 최댓값 959,706. 동시 스레드 수 미측정 | 스레드 생성 비용 감소 가능성 | **지속 부하 고정 요청률 비교** (단계 측정에는 거의 안 보임) + **정합성 회귀 필수** (환불 경로) | `bidder/.../config/RedisKeyExpirationConfig.java` (`container.setTaskExecutor`) |
+| 5 | 환불 구조 재설계 (후보) | 지속 측정에서 미환불 예약 증가. 만료 감지·통지·리스너 실행 비용은 분리 미측정. 구독 단절로 통지가 유실될 수 있음 | 예: 예약을 만료 시각 순 ZSET에 넣고 주기 작업이 묶음 환불. 재시작 시 재처리와 중복 방지의 검증 필요 | 지속 부하(미환불 예약 추이) + 정합성 회귀 + 장애 주입(5장) | `RedisExpiredKeyHandler`, `RedisKeyExpirationConfig`, `refund_budget.lua` |
 
 - 4·5를 측정하기 전에 `run_sustained.sh`에 진입 구간(워밍업 요청률에서 목표 요청률까지 60초 동안 서서히 올리고 판정에서 제외)을 추가한다. 지금은 한 번에 올려 첫 1분이 불리하다. 그 뒤 c10 600 req/s 10분 유지를 개선 전후로 각 3회 비교한다(bidder CPU, 미환불 예약 추이, p99).
-- 1과 3은 둘 다 Lettuce 스레드 부담을 줄이므로, 효과를 구분하려면 따로 적용해 각각 측정한다. 3을 먼저 단독으로 측정하면 "스레드 분리만으로 얻는 효과"와 "조회 자체를 없애는 효과"를 비교할 수 있다.
-- 1의 설계 시 고려할 것: 캐시 갱신 방식(ad_manager 활성화·비활성화 시 Redis pub/sub 무효화 + 주기적 전체 재적재 등), 비활성화된 캠페인이 캐시에 남아 있는 동안의 입찰 허용 범위. 예산 예약은 계속 Redis Lua로 하므로 예산 정합성은 캐시와 무관하다.
+- 활성 ID는 매 요청 Redis에서 읽고 상세 정보는 쓰기 완료 후 5초간 재사용한다. 초기 검토안이었던 Pub/Sub 무효화와 주기적 전체 재적재는 채택하지 않았다. 예산 예약은 Redis Lua에서 처리한다.
 
 ### 작은 개선 (측정으로 발견)
 
-- `CampaignAdapter.mapToDomain`이 요청·캠페인마다 `DateTimeFormatter.ofPattern(...)`을 새로 만든다 → 상수로.
+- `CampaignAdapter.mapToDomain`이 상세 캐시 미스마다 `DateTimeFormatter.ofPattern(...)`을 새로 만든다 → 상수로.
 - `AuctionTrackingAdapter.storeAuctionTracking`이 `HMSET`과 `EXPIRE`를 두 번 왕복한다 → 한 번으로.
 - 추적 정보 TTL 1시간(`TRACKING_TTL`): 입찰 1건당 Redis 메모리 약 0.47 KB, 1,000 req/s가 1시간 지속되면 약 1.7 GB. TTL·저장 항목 재검토.
 - Kafka 메시지마다 레코드 전체를 INFO 로그로 남긴다(`adapter/out/messaging/*KafkaAdapter.java`), 트레이싱 샘플링 100%(`bidder/src/main/resources/application.yml`). 캐시 적용 후 다음 병목 후보(저전력 모드 c10 750 req/s에서 HTTP 0.14코어, Kafka 0.10코어, 로그 0.04코어).
