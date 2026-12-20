@@ -6,34 +6,54 @@ import com.example.bidder.domain.model.Creative.CreativeBuilder;
 import com.example.bidder.domain.model.Target;
 import com.example.bidder.domain.model.Target.TargetBuilder;
 import com.example.bidder.domain.port.out.LoadCampaignPort;
+import com.github.benmanes.caffeine.cache.AsyncCache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Ticker;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Map;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 @Component
-@RequiredArgsConstructor
 public class CampaignAdapter implements LoadCampaignPort {
 
   private final ReactiveStringRedisTemplate redisTemplate;
+  private final AsyncCache<String, Campaign> details;
+
+  @Autowired
+  public CampaignAdapter(ReactiveStringRedisTemplate redisTemplate) {
+    this(redisTemplate, Ticker.systemTicker(), 5_000);
+  }
+
+  CampaignAdapter(ReactiveStringRedisTemplate redisTemplate, Ticker ticker, int maximumSize) {
+    this.redisTemplate = redisTemplate;
+    this.details = Caffeine.newBuilder()
+        .maximumSize(maximumSize)
+        .expireAfterWrite(Duration.ofSeconds(5))
+        .ticker(ticker)
+        .buildAsync();
+  }
 
   @Override
   public Flux<Campaign> loadCampaign() {
     // 레디스 등록 활성화 상태 캠페인 목록 조회
     return redisTemplate.opsForSet()
         .members(RedisKeys.CAMPAIGN_LIST_KEY)
-        // 레디스 캠페인 ID 목록으로 개별 캠페인 정보 조회
-        .flatMap(id -> redisTemplate.opsForHash()
-            .entries(RedisKeys.campaignKey(id))
-            .collectMap(
-                entry -> entry.getKey().toString(),
-                entry -> entry.getValue().toString()
-            )
-            .map(this::mapToDomain)
-        );
+        // 한 요청의 취소가 같은 ID를 기다리는 다른 요청의 조회를 취소하지 않도록 한다.
+        .flatMap(id -> Mono.fromFuture(
+            () -> details.get(id, (key, executor) -> loadDetail(key).toFuture()), true));
+  }
+
+  private Mono<Campaign> loadDetail(String id) {
+    return redisTemplate.<String, String>opsForHash()
+        .entries(RedisKeys.campaignKey(id))
+        .collectMap(Map.Entry::getKey, Map.Entry::getValue)
+        .map(this::mapToDomain);
   }
 
   private Campaign mapToDomain(Map<String, String> hash) {
