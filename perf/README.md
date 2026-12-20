@@ -19,13 +19,23 @@
 
 각 스크립트의 사용법과 환경 변수는 파일 상단 주석에 있습니다. 모든 명령은 저장소 루트에서 실행합니다.
 
+**데이터 삭제 주의.** 부하 실행 스크립트는 회차 초기화에 `docker compose down -v --remove-orphans`를 사용합니다. 같은 Compose 프로젝트의 PostgreSQL·Kafka 볼륨이 삭제되므로, 데이터 보존이 필요 없는 별도 로컬 프로젝트에서 실행합니다. [초기화 코드](scripts/lib.sh#L7-L38) · [재현 절차](../performance-verification.md#7-재현-방법)
+
 ## 결과 (`results/`)
 
-모든 결과는 Apple M4 MacBook Air에서 측정했습니다. 디렉토리 이름은 `<측정>-pc2-<조건>-run<회차>` 형식이며, `pc2`는 이 측정 장비를 나타냅니다.
+### 캠페인 상세 캐시 전후 비교
+
+[정상 부하 비교](results/CAMPAIGN-CACHE-100.md) · [포화 부하 비교](results/CAMPAIGN-CACHE.md)
+
+[정상 부하 회차](results/CAMPAIGN-CACHE-100.tsv) · [구간별 통계](results/CAMPAIGN-CACHE-100-windows.tsv) · [고부하 회차](results/CAMPAIGN-CACHE.tsv)를 공개합니다. 이 실험의 원본 ZIP은 로컬에 보관하며 아래 10월 릴리스에 포함되지 않습니다.
+
+### 캐시 적용 전 기준선과 예산 검증 (2026년 10월)
+
+아래 결과는 Apple M4 MacBook Air에서 측정했습니다. 디렉토리 이름은 `<측정>-pc2-<조건>-run<회차>` 형식이며, `pc2`는 이 측정 장비를 나타냅니다.
 
 저장소에는 판정과 근거에 필요한 요약 파일만 있습니다. 원본 출력 전체와 기준선으로 쓰지 않은 측정은 [GitHub Release `perf-results-2026-10`](https://github.com/ChangsikChoi/my-rtb/releases/tag/perf-results-2026-10)에 첨부한 `my-rtb-perf-raw-results.zip`에 있습니다. 원본 `bidder.log`는 용량(회차당 수백 MB) 때문에 zip에도 넣지 않았고, 회차별 로그 요약(`bidder-log-summary.txt`)만 있습니다.
 
-### 저장소에 있는 것 (성능 검증 문서의 근거)
+#### 저장소에 있는 것 (성능 검증 문서의 근거)
 
 | 디렉토리 | 내용 | 회차별 파일 |
 | --- | --- | --- |
@@ -33,11 +43,11 @@
 | `baseline-pc2-c10-run*`, `baseline-pc2-c100-run*`, `baseline-pc2-c1000-run*` | 처리 용량 3개 조건 × 3회 (저전력 모드) | `env.json`, `seed.json`, `summary.json`, `summary.tsv`, `bidder-log-summary.txt`, 단계별 `step-summary.json`·`bidder-thread-cpu.tsv`·`redis-commandstats.txt` |
 | `sustained-pc2-c10-r*-run1` | 지속 부하 400~750 req/s, 요청률당 1회 (저전력 모드) | `env.json`, `sustained-summary.json`, `sustained-summary.tsv` |
 | `hostmon-pc2-lpm/thermal.tsv` | 저전력 모드 측정 동안의 발열 상태 기록 (10초 간격) | |
-| `archive-pc2-attempt2/thermal-pc2-c10-r1000/refund-listener-per-minute.tsv` | 일반 모드 20분 지속 측정의 분 단위 입찰·환불·만료 리스너 스레드 수 (원본 로그에서 집계) | |
+| `archive-pc2-attempt2/thermal-pc2-c10-r1000/refund-listener-per-minute.tsv` | 일반 모드 20분 지속 측정의 분 단위 입찰·환불 건수와 만료 리스너 스레드 번호 최댓값 (원본 로그에서 집계) | |
 | `RESULTS.md` | 위 측정의 조건·회차별 결과표 | |
 | `BASELINE-pc2.md` (`.notes.md`) | 처리 용량 상세 보고서. 측정 환경(저전력 모드)을 정한 과정과 개선 후 비교 규칙 포함 | |
 
-### 원본 zip에만 있는 것
+#### 원본 zip에만 있는 것
 
 | 내용 | 위치 (zip 안) |
 | --- | --- |
